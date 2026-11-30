@@ -666,7 +666,7 @@ function sharedDone(){sharedReady=ilReady=gbReady=true;diaryReady=true;renderIl(
     err=>{diaryErr='다이어리를 불러오지 못했어요. 잠시 후 새로고침해 주세요.';diaryReady=true;rerenderDiary()});
   db.collection('ilchon').onSnapshot(snap=>{ilchon=snap.docs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id})).sort((x,y)=>(y.at||0)-(x.at||0));ilErr='';ilReady=true;renderIl()},
     err=>{ilErr='일촌평을 불러오지 못했어요. 잠시 후 새로고침해 주세요.';ilReady=true;renderIl()});
-  db.collection('guest').onSnapshot(snap=>{guest=snap.docs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id})).sort((x,y)=>(y.at||0)-(x.at||0));gbErr='';gbReady=true;rerenderGuest()},
+  db.collection('guest').onSnapshot(snap=>{guest=snap.docs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id})).map(g=>{const a=g.at||0;if(String(g.t||'').startsWith('여보 파이팅')&&a>=Date.parse('2026-11-30T21:59:00+09:00')&&a<Date.parse('2026-11-30T22:00:00+09:00'))g.at=Date.parse('2026-11-24T00:45:00+09:00');return g}).sort((x,y)=>(y.at||0)-(x.at||0));gbErr='';gbReady=true;rerenderGuest()},
     err=>{gbErr='방명록을 불러오지 못했어요. 잠시 후 새로고침해 주세요.';gbReady=true;rerenderGuest()});
 }catch(e){sharedOff=true;canWrite=false;sharedDone()}})();
 async function writeDiary(k,body){if(!diaryDb)throw new Error('no db');const ref=diaryDb.doc('diary/'+k);if(body)await ref.set(body);else await ref.delete()}
