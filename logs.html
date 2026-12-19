@@ -52,6 +52,26 @@ main{max-width:680px;margin:0 auto;padding:4px 10px 30px}
 #live{display:inline-flex;align-items:center;gap:5px}
 #live i{width:7px;height:7px;border-radius:50%;background:#3a9a6a;display:inline-block}
 #live.off i{background:#c4ccd2}
+.right{display:flex;align-items:center;gap:12px}
+.lnk{background:none;border:0;padding:4px 0;font:inherit;font-size:13px;color:var(--blue-d);font-weight:600;cursor:pointer}
+.day .lnk{font-size:12px;padding:0}
+.row .ck{display:none}
+body.sel .row{grid-template-columns:26px 62px 1fr}
+body.sel .row .ck{display:block;grid-row:1/span 2;width:20px;height:20px;border:2px solid #b8c6d0;border-radius:6px;margin-top:1px;background:#fff}
+body.sel .row.on{background:#eef5fb}
+body.sel .row.on .ck{background:var(--blue);border-color:var(--blue);box-shadow:inset 0 0 0 3px #fff}
+body.sel .row .ua,body.sel .row .del1{display:none!important}
+.del1{display:none;margin-top:8px;background:#fff;border:1px solid #f0c4cb;color:#d0475a;border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.row.open .del1{display:inline-block}
+#selbar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#fff;border-top:1px solid var(--line);padding:10px 14px calc(env(safe-area-inset-bottom,0px) + 10px);box-shadow:0 -4px 14px rgba(0,0,0,.06)}
+#selbar .in{max-width:680px;margin:0 auto;display:flex;align-items:center;gap:10px}
+#selbar .n{flex:1;font-size:14px;color:var(--sub)}
+#selbar .btn{margin:0;padding:10px 16px}
+.btn.red{background:#d0475a}
+.btn:disabled{opacity:.45}
+body.sel main{padding-bottom:110px}
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);transform:translateX(-50%);background:rgba(36,50,61,.92);color:#fff;font-size:14px;border-radius:999px;padding:9px 16px;z-index:9;white-space:nowrap;transition:opacity .3s}
+#toast.hide{opacity:0;pointer-events:none}
 </style>
 </head>
 <body>
@@ -61,9 +81,16 @@ main{max-width:680px;margin:0 auto;padding:4px 10px 30px}
 </header>
 <div class="bar" id="bar" hidden>
   <label><input type="checkbox" id="hideMe">내 기기 (나) 숨기기</label>
-  <span id="live" class="off"><i></i><span id="liveTxt">연결 중</span></span>
+  <span class="right"><span id="live" class="off"><i></i><span id="liveTxt">연결 중</span></span><button class="lnk" id="selBtn">선택</button></span>
 </div>
 <main id="list"></main>
+<div id="selbar" hidden><div class="in">
+  <button class="lnk" id="allBtn">전체 선택</button>
+  <span class="n" id="selN">0건 선택</span>
+  <button class="btn ghost" id="cancelBtn">취소</button>
+  <button class="btn red" id="delBtn" disabled>삭제</button>
+</div></div>
+<div id="toast" class="hide"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -92,7 +119,7 @@ firebase.initializeApp(FB_CONFIG);
 var auth=firebase.auth(),db=firebase.firestore();
 
 function panel(title,html,btns){
-  chips.hidden=true;bar.hidden=true;
+  chips.hidden=true;bar.hidden=true;if(window.__selReset)window.__selReset();
   list.innerHTML='<div class="panel"><h2>'+esc(title)+'</h2>'+html+(btns||"")+'</div>';fitHeader();
 }
 
@@ -174,19 +201,19 @@ function rows(){
     var m=docs[col]||{};
     for(var id in m){
       var v=m[id]||{},pm=/^(.*)_(\d{3})$/.exec(id);
-      if(pm){key=col+"/"+pm[1];(parts[key]=parts[key]||{col:col,base:pm[1],v:v,list:[]}).list.push({n:+pm[2],c:String(v.content||"")});continue}
-      out[col+"/"+id]={col:col,id:id,time:v.time,content:String(v.content||""),dev:v.device};
+      if(pm){key=col+"/"+pm[1];(parts[key]=parts[key]||{col:col,base:pm[1],v:v,list:[]}).list.push({n:+pm[2],c:String(v.content||""),id:id});continue}
+      out[col+"/"+id]={col:col,id:id,time:v.time,content:String(v.content||""),dev:v.device,refs:[col+"/"+id]};
     }
   });
   for(key in parts){
     var P=parts[key];P.list.sort(function(a,b){return a.n-b.n});
     var head="",total=0,body=P.list.map(function(x,i){var mm=/^(.*?)\s+(\d+)\/(\d+):\s?([\s\S]*)$/.exec(x.c);if(!mm)return x.c;if(!head)head=mm[1];total=+mm[3];return mm[4]}).join("");
     var miss=total&&P.list.length<total?" (일부만 도착)":"";
-    out[key]={col:P.col,id:P.base,time:P.v.time,content:(head?head+": ":"")+body+miss,dev:P.v.device};
+    out[key]={col:P.col,id:P.base,time:P.v.time,content:(head?head+": ":"")+body+miss,dev:P.v.device,refs:P.list.map(function(x){return P.col+"/"+x.id})};
   }
   var arr=[];for(key in out)arr.push(out[key]);
   arr.sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0});   /* 문서 ID 앞부분이 '거꾸로 시간' → 오름차순 = 최신순 */
-  arr.forEach(function(r){r.kind=kindOf(r.col,r.content);r.d=device(r.dev);
+  arr.forEach(function(r){r.key=r.col+"/"+r.id;r.kind=kindOf(r.col,r.content);r.d=device(r.dev);
     r.text=(r.col==="click_log")?r.content.replace(/^(이동|클릭|선택)\s*:\s*/,""):(r.col==="visit_log"||r.col==="reload_log")?"":r.content;});
   return arr;
 }
@@ -206,16 +233,23 @@ function render(){
   all.forEach(function(r){if(hideMe&&r.d.me)return;cnt["전체"]++;cnt[r.kind]=(cnt[r.kind]||0)+1});
   chips.innerHTML=KINDS.map(function(k){return '<button class="chip'+(k===filter?" on":"")+'" data-k="'+k+'">'+k+'<b>'+cnt[k]+'</b></button>'}).join("");
   var show=all.filter(function(r){return !(hideMe&&r.d.me)&&(filter==="전체"||r.kind===filter)});
+  byKey={};all.forEach(function(r){byKey[r.key]=r});shownKeys=show.map(function(r){return r.key});
+  for(var k in sel)if(!byKey[k])delete sel[k];        /* 이미 지워진 건 선택에서 빼기 */
+  updSel();
   var ready=COLS.every(function(c){return firstLoad[c]});
   if(!show.length){list.innerHTML='<div class="empty">'+(ready?"기록이 없어요":"불러오는 중…")+'</div>'+moreBtn(ready);bindMore();return}
   var h="",curDay=null,dayRows=[];
-  function flush(){if(curDay===null)return;h+='<div class="day">'+esc(dayLabel(curDay))+'<span>'+dayRows.length+'건</span></div><div class="card">'+dayRows.join("")+'</div>'}
+  function flush(){if(curDay===null)return;
+    var right=selMode?'<button class="lnk" data-day="'+esc(curDay)+'">'+(dayKeys.every(function(k){return sel[k]})?"선택 해제":"이 날 전체 선택")+'</button>':'<span>'+dayRows.length+'건</span>';
+    h+='<div class="day">'+esc(dayLabel(curDay))+right+'</div><div class="card">'+dayRows.join("")+'</div>'}
+  var dayKeys=[];
   show.forEach(function(r){
     var t=String(r.time||""),ds=t.slice(0,10),tm=t.slice(11,19);
-    if(ds!==curDay){flush();curDay=ds;dayRows=[]}
+    if(ds!==curDay){flush();curDay=ds;dayRows=[];dayKeys=[]}
+    dayKeys.push(r.key);
     var isNew=ready&&known.__init&&!known[r.col+"/"+r.id];
-    dayRows.push('<div class="row k-'+esc(r.kind)+(isNew?" new":"")+'"><div class="t">'+esc(tm)+'</div><div class="c"><span class="tag">'+esc(r.kind)+'</span>'+esc(r.text)+'</div>'+
-      '<div class="d">'+(r.d.me?'<span class="me">(나)</span> ':'')+esc(r.d.short)+'<div class="ua">'+esc(r.d.full)+'</div></div></div>');
+    dayRows.push('<div class="row k-'+esc(r.kind)+(isNew?" new":"")+(sel[r.key]?" on":"")+(openKey===r.key?" open":"")+'" data-key="'+esc(r.key)+'"><div class="ck"></div><div class="t">'+esc(tm)+'</div><div class="c"><span class="tag">'+esc(r.kind)+'</span>'+esc(r.text)+'</div>'+
+      '<div class="d">'+(r.d.me?'<span class="me">(나)</span> ':'')+esc(r.d.short)+'<div class="ua">'+esc(r.d.full)+'</div><button class="del1" data-del="'+esc(r.key)+'">이 기록 삭제</button></div></div>');
   });
   flush();
   list.innerHTML=h+moreBtn(ready);bindMore();
@@ -231,8 +265,46 @@ function bindMore(){var b=$("more");if(b)b.onclick=function(){b.disabled=true;b.
 chips.addEventListener("click",function(e){var b=e.target.closest(".chip");if(!b)return;filter=b.dataset.k;lset("mhlv_filter",filter);render()});
 $("hideMe").checked=hideMe;
 $("hideMe").onchange=function(){hideMe=this.checked;lset("mhlv_hideMe",hideMe);render()};
-list.addEventListener("click",function(e){var r=e.target.closest(".row");if(r)r.classList.toggle("open")});
+/* ---------- 선택 · 삭제 ---------- */
+var selMode=false,sel={},byKey={},shownKeys=[],openKey=null,busy=false;
+function updSel(){
+  var n=Object.keys(sel).length;$("selN").textContent=n+"건 선택";$("delBtn").disabled=!n||busy;
+  $("delBtn").textContent=busy?"삭제 중…":"삭제";
+  var allOn=shownKeys.length&&shownKeys.every(function(k){return sel[k]});$("allBtn").textContent=allOn?"전체 해제":"전체 선택";
+}
+function setSel(on){selMode=on;sel={};document.body.classList.toggle("sel",on);$("selbar").hidden=!on;$("selBtn").textContent=on?"완료":"선택";render()}
+$("selBtn").onclick=function(){setSel(!selMode)};
+$("cancelBtn").onclick=function(){setSel(false)};
+$("allBtn").onclick=function(){var allOn=shownKeys.every(function(k){return sel[k]});
+  if(allOn)shownKeys.forEach(function(k){delete sel[k]});else shownKeys.forEach(function(k){sel[k]=1});render()};
+$("delBtn").onclick=function(){removeKeys(Object.keys(sel))};
+list.addEventListener("click",function(e){
+  var d=e.target.closest("[data-del]");if(d){e.stopPropagation();removeKeys([d.dataset.del]);return}
+  var dy=e.target.closest("[data-day]");
+  if(dy){var ks=shownKeys.filter(function(k){return String((byKey[k]||{}).time||"").slice(0,10)===dy.dataset.day});
+    var allOn=ks.every(function(k){return sel[k]});ks.forEach(function(k){if(allOn)delete sel[k];else sel[k]=1});render();return}
+  var r=e.target.closest(".row");if(!r)return;
+  if(selMode){var k=r.dataset.key;if(sel[k])delete sel[k];else sel[k]=1;r.classList.toggle("on",!!sel[k]);updSel();return}
+  openKey=r.classList.contains("open")?null:r.dataset.key;
+  list.querySelectorAll(".row.open").forEach(function(x){if(x!==r)x.classList.remove("open")});r.classList.toggle("open");
+});
+var toastT;function toast(m){var t=$("toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.add("hide")},2600)}
+function removeKeys(keys){
+  keys=keys.filter(function(k){return byKey[k]});if(!keys.length||busy)return;
+  var one=keys.length===1&&byKey[keys[0]],what=one?'"'+(one.kind+(one.text?" "+one.text:"")).slice(0,40)+'"':keys.length+"건";
+  if(!confirm(what+" 기록을 삭제할까요?\nFirebase에서도 지워지고 되돌릴 수 없어요."))return;
+  var refs=[];keys.forEach(function(k){refs=refs.concat(byKey[k].refs||[k])});
+  busy=true;updSel();
+  var chunks=[];for(var i=0;i<refs.length;i+=400)chunks.push(refs.slice(i,i+400));
+  var p=Promise.resolve();
+  chunks.forEach(function(c){p=p.then(function(){var b=db.batch();c.forEach(function(path){b.delete(db.doc(path))});return b.commit()})});
+  p.then(function(){busy=false;keys.forEach(function(k){delete sel[k]});openKey=null;toast(keys.length+"건 삭제했어요");if(selMode)setSel(false);else render()},
+    function(e){busy=false;updSel();
+      if(e&&e.code==="permission-denied")alert("삭제 권한이 없어요.\nFirebase 규칙의 로그 5줄에서 'allow read'를 'allow read, delete'로 바꾸고 게시해 주세요.");
+      else alert("삭제하지 못했어요 ("+(e&&e.code||e)+")")});
+}
 
+window.__selReset=function(){selMode=false;sel={};document.body.classList.remove("sel");$("selbar").hidden=true;$("selBtn").textContent="선택"};
 auth.onAuthStateChanged(function(u){
   unsubs.forEach(function(x){try{x()}catch(e){}});unsubs=[];docs={};firstLoad={};known={};started=false;denied=false;limitN=STEP;
   if(!u)return showLogin();
