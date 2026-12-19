@@ -44,15 +44,23 @@
     var c=CAT[kind],d=new Date(),t=kst(d);
     var id=pad(9999999999999-d.getTime(),13)+"_"+t.replace(" ","_").replace(/:/g,"-")+"_"+rnd();
     extra=extra||{};
+    var dev=S((isMe()?"(나) ":"")+navigator.userAgent,400);
+    function one(i,txt){return {col:c[0],id:i,f:{time:S(t),device:dev,content:{stringValue:fix(txt)}}}}
+    if(extra.board){
+      /* 글 내용 전체를 60자 이하 조각으로 나눠 여러 기록으로 남김 → 콘솔에서 잘리지 않고 다 보임
+         예) 방명록 작성 1/3: …  /  방명록 작성 2/3: …   (같은 글의 조각은 1, 2, 3 순서로 붙어서 보임) */
+      var head=extra.board+" "+kind;
+      var body=fix(String(extra.preview==null?"":extra.preview)).replace(/\r\n?|\n/g," / ").replace(/[ \t]+/g," ").trim();
+      if(!body)return [one(id,head)];
+      var ch=Array.from(body).slice(0,3000),parts=[],est=Math.ceil(ch.length/40),pre=head+" "+est+"/"+est+": ";
+      var size=Math.max(20,60-Array.from(pre).length);
+      for(var k=0;k<ch.length;k+=size)parts.push(ch.slice(k,k+size).join("").trim());
+      if(parts.length===1)return [one(id,head+": "+parts[0])];
+      return parts.map(function(p,i){return one(id+"_"+pad(i+1,3),head+" "+(i+1)+"/"+parts.length+": "+p)});
+    }
     var txt=kind;                                                   /* 방문 · 새로고침 */
-    if(extra.board)txt=extra.board+" "+kind+(extra.preview?": "+extra.preview:"");  /* 예) 다이어리 삭제: 오늘은… */
-    else if(extra.target)txt=kind+": "+String(extra.target).replace(/\s+/g," ").trim().slice(0,80);
-    var f={
-      time:S(t),
-      device:S((isMe()?"(나) ":"")+navigator.userAgent,400),
-      content:{stringValue:fix(fix(String(txt).trim()).slice(0,1200))}  /* 글 내용은 줄바꿈까지 그대로 */
-    };
-    return {col:c[0],id:id,f:f};
+    if(extra.target)txt=kind+": "+String(extra.target).replace(/\s+/g," ").trim().slice(0,80);
+    return [one(id,fix(String(txt).trim()).slice(0,1200))];
   }
 
   var inflight={};
@@ -86,7 +94,7 @@
   /* 기기에 먼저 적어 두고 보낸 뒤, 성공하면 지움 → 끊겨도 다음 방문 때 다시 보냄 */
   function log(kind,extra){
     if(!CAT[kind])return;
-    var q=lget(QK,[]).filter(function(x){return x&&x.col});q.push(build(kind,extra));if(q.length>30)q=q.slice(-30);lset(QK,q);
+    var q=lget(QK,[]).filter(function(x){return x&&x.col});q=q.concat(build(kind,extra));if(q.length>200)q=q.slice(-200);lset(QK,q);
     lget(QK,[]).forEach(send);
   }
 
