@@ -23,6 +23,21 @@
   function fix(s){s=String(s==null?"":s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g,"").replace(/(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/g,"$1");return s}
   function S(v,n){var s=fix(String(v==null?"":v).replace(/\s+/g," ").trim()).slice(0,n||300);return {stringValue:fix(s)}}
 
+  /* 내 기기 표시: 주소 끝에 ?itsme 붙여 한 번 열면 이 브라우저 로그는 device 앞에 '(나)'
+     ?notme 로 열면 표시 해제. 표시는 이 브라우저에만 저장됨 */
+  var OK_="mh_owner";
+  try{
+    var q0=location.search,on=/[?&]itsme\b/.test(q0),off=/[?&]notme\b/.test(q0);
+    if(on)localStorage.setItem(OK_,"1");
+    if(off)localStorage.removeItem(OK_);
+    if(on||off){
+      var q1=q0.replace(/([?&])(itsme|notme)(=[^&]*)?(&|$)/g,function(m,p,k,v,e){return e?p:""}).replace(/[?&]$/,"");
+      history.replaceState(null,"",location.pathname+q1+location.hash);
+      setTimeout(function(){alert(on?"이 기기는 이제 로그에 (나)로 표시돼요.":"(나) 표시를 껐어요.")},300);
+    }
+  }catch(e){}
+  function isMe(){try{return localStorage.getItem(OK_)==="1"}catch(e){return false}}
+
   /* 문서 ID = '거꾸로 시간 + 한국시간' → 콘솔 목록 맨 위가 항상 최신
      남기는 칸은 3개뿐: time(한국 날짜·시간) / device(접속 기기) / content(무슨 일인지) */
   function build(kind,extra){
@@ -34,7 +49,7 @@
     else if(extra.target)txt=kind+": "+String(extra.target).replace(/\s+/g," ").trim().slice(0,80);
     var f={
       time:S(t),
-      device:S(navigator.userAgent,400),
+      device:S((isMe()?"(나) ":"")+navigator.userAgent,400),
       content:{stringValue:fix(fix(String(txt).trim()).slice(0,1200))}  /* 글 내용은 줄바꿈까지 그대로 */
     };
     return {col:c[0],id:id,f:f};
