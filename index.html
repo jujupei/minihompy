@@ -4,11 +4,11 @@
 .photo{position:relative}#avatar{position:absolute;left:50%;top:50%;width:155%;height:auto;max-width:none;object-fit:fill;transform:translate(-56%,-42%)}@media (max-width:720px){#avatar{width:195%;height:auto;transform:translate(-59%,-41%)}}
 </style></head><body>
 <script>
-/* 로그: 방문·새로고침·최초 클릭·작성/수정·삭제 (카테고리별 컬렉션) */
+/* 로그: 방문·새로고침·클릭(누를 때마다)·작성/수정·삭제 (카테고리별 컬렉션) */
 (function(){
   var ROOT="https://firestore.googleapis.com/v1/projects/jujupeisz/databases/(default)/documents/";
   var KEY="AIzaSyCUJnIxxLKGYG_iFUtz44AUmlJgP6S1USg";
-  var CAT={"방문":["visit_log","방문"],"새로고침":["reload_log","새로고침"],"최초 클릭":["click_log","최초 클릭"],"작성":["write_log","작성·수정"],"수정":["write_log","작성·수정"],"삭제":["delete_log","삭제"]};
+  var CAT={"방문":["visit_log","방문"],"새로고침":["reload_log","새로고침"],"클릭":["click_log","클릭"],"선택":["click_log","선택"],"작성":["write_log","작성·수정"],"수정":["write_log","작성·수정"],"삭제":["delete_log","삭제"]};
   var QK="mh_logq3", EK="mh_logerr";
   var DEBUG=/[?&]logtest\b/.test(location.search);
   function pad(n,l){n=String(n);while(n.length<(l||2))n="0"+n;return n}
@@ -59,7 +59,7 @@
       return parts.map(function(p,i){return one(id+"_"+pad(i+1,3),head+" "+(i+1)+"/"+parts.length+": "+p)});
     }
     var txt=kind;                                                   /* 방문 · 새로고침 */
-    if(extra.target)txt=kind+": "+String(extra.target).replace(/\s+/g," ").trim().slice(0,80);
+    if(extra.target)txt=kind+": "+String(extra.target).replace(/\s+/g," ").trim().slice(0,200);
     return [one(id,fix(String(txt).trim()).slice(0,1200))];
   }
 
@@ -69,33 +69,49 @@
   function fail(item,how,e){var m=how+" "+String(e&&(e.code||e.message)||e);if(/invalid-argument|^REST 400/.test(m))drop(item.id);lset(EK,{at:kst(new Date()),err:m});show("❌ "+m)}
   function plain(f){var o={};for(var k in f){o[k]=f[k].timestampValue?new Date(f[k].timestampValue):fix(f[k].stringValue)}return o}
   function cleanF(f){var o={};for(var k in f){o[k]=f[k].timestampValue?f[k]:{stringValue:fix(f[k].stringValue)}}return o}
-  /* 1순위: 사이트가 방명록 쓸 때 쓰는 Firebase 연결 그대로 사용 / 10초 안에 준비 안 되면 REST로 */
+  /* 1순위: 기록 1건마다 바로 서버로 직접 전송(REST)
+     → 사이트의 Firebase 연결은 사진·글을 받고 저장하느라 바쁘면 기록이 그 뒤에 줄 서서 안 올라가는 일이 있어서 분리함
+     2순위: REST가 막히면 Firebase 연결로 한 번 더 시도 (10초 안에 안 되면 다음 기회에 다시) */
   function send(item){
-    if(!item||!item.col||inflight[item.id])return;inflight[item.id]=1;attempt(item,0);
+    if(!item||!item.col)return;
+    var now=Date.now();if(inflight[item.id]&&now-inflight[item.id]<20000)return;   /* 보내는 중(20초 넘게 멈춰 있으면 다시 보냄) */
+    inflight[item.id]=now;rest(item);
   }
-  function attempt(item,tries){
-    var fb=window.firebase;
-    if(!(fb&&fb.apps&&fb.apps.length&&fb.firestore)){
-      if(tries<20){setTimeout(function(){attempt(item,tries+1)},500);return}
-      return rest(item);
-    }
-    fb.firestore().collection(item.col).doc(item.id).set(plain(item.f))
-      .then(function(){ok(item,"SDK")},function(e){fail(item,"SDK",e)})
-      .then(function(){delete inflight[item.id]});
-  }
+  function done(item){delete inflight[item.id]}
   function rest(item){
-    fetch(ROOT+item.col+"?documentId="+encodeURIComponent(item.id)+"&key="+KEY,{
-      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({fields:cleanF(item.f)})
-    }).then(function(r){
-      if(r.ok||r.status===409)return ok(item,"REST");
-      return r.text().then(function(t){throw new Error(r.status+" "+t.replace(/\s+/g," ").slice(0,200))});
-    }).catch(function(e){fail(item,"REST",e)}).then(function(){delete inflight[item.id]});
+    var body=JSON.stringify({fields:cleanF(item.f)}),opt={method:"POST",headers:{"Content-Type":"application/json"},body:body};
+    if(body.length<8000)opt.keepalive=true;     /* 링크로 다른 페이지로 넘어가도 전송이 끝까지 가도록 */
+    var p;try{p=fetch(ROOT+item.col+"?documentId="+encodeURIComponent(item.id)+"&key="+KEY,opt)}catch(e){p=Promise.reject(e)}
+    p.then(function(r){
+      if(r.ok||r.status===409){ok(item,"REST");return done(item)}
+      return r.text().then(function(t){var m=r.status+" "+t.replace(/\s+/g," ").slice(0,200);
+        if(r.status===400){fail(item,"REST",new Error(m));return done(item)}
+        throw new Error(m)});
+    }).catch(function(e){show("… REST 실패 → SDK로 재시도 ("+String(e&&e.message||e).slice(0,60)+")");sdk(item)});
   }
+  function sdk(item){
+    var fb=window.firebase;
+    if(!(fb&&fb.apps&&fb.apps.length&&fb.firestore)){fail(item,"REST","전송 실패(다음에 다시 보냄)");return done(item)}
+    var fin=false,tm=setTimeout(function(){if(fin)return;fin=true;fail(item,"SDK","10초 안에 응답 없음(다음에 다시 보냄)");done(item)},10000);
+    try{
+      fb.firestore().collection(item.col).doc(item.id).set(plain(item.f))
+        .then(function(){if(fin){drop(item.id);return}fin=true;clearTimeout(tm);ok(item,"SDK");done(item)},
+              function(e){if(fin)return;fin=true;clearTimeout(tm);fail(item,"SDK",e);done(item)});
+    }catch(e){if(!fin){fin=true;clearTimeout(tm);fail(item,"SDK",e);done(item)}}
+  }
+  /* 못 보낸 기록은 기기에 남아 있다가 15초마다·인터넷 다시 연결될 때·화면 벗어날 때 다시 보냄 */
+  function flush(){try{lget(QK,[]).forEach(send)}catch(e){}}
+  setInterval(function(){if(navigator.onLine!==false)flush()},15000);
+  addEventListener("online",flush);
+  addEventListener("pagehide",flush);
+  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")flush()});
   /* 기기에 먼저 적어 두고 보낸 뒤, 성공하면 지움 → 끊겨도 다음 방문 때 다시 보냄 */
   function log(kind,extra){
     if(!CAT[kind])return;
-    var q=lget(QK,[]).filter(function(x){return x&&x.col});q=q.concat(build(kind,extra));if(q.length>200)q=q.slice(-200);lset(QK,q);
-    lget(QK,[]).forEach(send);
+    var items=build(kind,extra);
+    var q=lget(QK,[]).filter(function(x){return x&&x.col});q=q.concat(items);if(q.length>200)q=q.slice(-200);lset(QK,q);
+    items.forEach(send);          /* 이번 기록은 기기 저장이 안 되는 환경(사생활 보호 모드 등)이어도 바로 보냄 */
+    lget(QK,[]).forEach(send);    /* 예전에 못 보낸 기록도 같이 */
   }
 
   /* 글 작성·수정·삭제 기록 (다이어리·사진첩·일촌평·방명록에서 성공 시 호출) */
@@ -106,14 +122,83 @@
   if(!nav){try{nav=performance.navigation.type===1?"reload":""}catch(e){}}
   log(nav==="reload"?"새로고침":"방문");
 
-  /* 페이지가 열린 뒤 첫 클릭 1번만 */
-  var clicked=false;
+  /* 클릭할 때마다 기록 (같은 페이지 안에서 메뉴·버튼·사진·달력 등을 누를 때마다 1건)
+     - 버튼·링크·메뉴·사진처럼 눌러서 뭔가 되는 곳만 남김. 빈 곳·글자 칸(입력창) 클릭은 안 남김
+     - 내용 예) 클릭: [다이어리] 19 (day=2026-12-19)  /  클릭: [메뉴] 사진첩  /  클릭: [쥬크박스] 다음 곡
+     - 같은 걸 0.5초 안에 또 누르면(더블클릭·연타) 1번만, 한 번 열린 페이지에서 최대 400건까지 */
+  var TXT=/^(text|search|email|url|tel|password|number|date|time|datetime-local|month|week)$/i;
+  function isField(el){var tg=el.tagName;return tg==="TEXTAREA"||(tg==="INPUT"&&TXT.test(el.type||"text"))||!!el.isContentEditable}
+  function hasData(el){for(var i=0;i<el.attributes.length;i++)if(/^data-/.test(el.attributes[i].name))return true;return false}
+  function actionable(el){
+    var tg=el.tagName,r=el.getAttribute("role")||"";
+    if(tg==="A"||tg==="BUTTON"||tg==="LABEL"||tg==="SUMMARY"||tg==="INPUT")return true;
+    if(/^(button|tab|link|menuitem|checkbox|radio|switch|option)$/.test(r)||el.hasAttribute("tabindex")||hasData(el))return true;
+    /* onclick 이 걸린 묶음(메뉴줄 등)은 안쪽 버튼이 아닌 빈 틈을 누른 거라 제외 */
+    return typeof el.onclick==="function"&&!(el.querySelector&&el.querySelector("a,button"));
+  }
+  function findAct(t){
+    for(var el=t,i=0;el&&el.nodeType===1&&el!==document.body&&el!==document.documentElement&&i<8;el=el.parentElement,i++){if(actionable(el))return el}
+    if(t.getAttribute&&t.getAttribute("role")==="dialog")return t;      /* 팝업 바깥(어두운 배경) 클릭 */
+    try{if(/pointer|zoom/.test(getComputedStyle(t).cursor))return t}catch(x){}
+    return null;
+  }
+  function one40(s){s=String(s||"").replace(/\s+/g," ").trim();var a=Array.from(s);return a.length>40?a.slice(0,40).join("")+"…":s}
+  function nameOf(el){
+    if(el.getAttribute("role")==="dialog")return "바깥 부분(닫기)";
+    if(el.id==="avatar")return "사진 크게 보기";
+    try{if(el.id==="play"&&typeof playing!=="undefined")return playing?"일시정지":"재생"}catch(x){}
+    var s=el.getAttribute("aria-label")||el.getAttribute("title")||el.getAttribute("alt")||"";
+    if(!s)s=(el.textContent||"").replace(/\s+/g," ").trim();
+    if(!s&&el.querySelector){var im=el.querySelector("img[alt]");if(im)s=im.alt}
+    if(!s&&el.tagName==="INPUT"&&el.labels&&el.labels[0])s=(el.labels[0].textContent||"").replace(/\s+/g," ").trim();
+    if(!s&&el.tagName==="INPUT")s=el.type||"input";
+    if(!s&&el.id)s="#"+el.id;
+    if(!s)s="<"+el.tagName.toLowerCase()+">";
+    s=one40(s);
+    if(el.tagName==="INPUT"&&/^(checkbox|radio)$/.test(el.type))s+=el.checked?" (켬)":" (끔)";
+    /* 글자가 짧으면(19, ◀ 같은) 어떤 날짜·곡인지 data- 값을 붙여서 알아보기 쉽게 */
+    if(Array.from(s).length<=3){for(var i=0;i<el.attributes.length;i++){var a=el.attributes[i],k=a.name;
+      if(/^data-/.test(k)&&k!=="data-sure"&&k!=="data-t"&&a.value&&a.value.length<=24){s+=" ("+k.slice(5)+"="+a.value+")";break}}}
+    return s;
+  }
+  function areaOf(el){
+    try{
+      var d=el.closest("[role=dialog]");if(d)return d.getAttribute("aria-label")||(d.id==="askBg"?"알림창":"팝업");
+      if(el.closest("#tabs"))return "메뉴";
+      if(el.closest(".bgm"))return "BGM";
+      if(el.id==="avatar")return "프로필";
+      if(el.closest("#content")&&window.current){var b=document.querySelector('#tabs button[data-t="'+window.current+'"]');
+        return b?b.textContent.replace(/\s+/g," ").trim():String(window.current)}
+    }catch(x){}
+    return "";
+  }
+  var nClick=0,lastKey="",lastAt=0,labCtl=null,labAt=0;
+  function rec(kind,el,label){
+    if(nClick>=400)return;
+    var area=areaOf(el),desc=(area?"["+area+"] ":"")+label,now=Date.now();
+    if(desc===lastKey&&now-lastAt<500)return;
+    lastKey=desc;lastAt=now;nClick++;
+    log(kind,{target:desc});
+  }
   addEventListener("click",function(e){
-    if(clicked)return;clicked=true;
-    var el=e.target,desc="";
-    try{el=el.closest?el.closest("a,button,[id],[class]")||el:el;
-      desc=(el.tagName||"").toLowerCase()+(el.id?"#"+el.id:"")+" "+(el.textContent||el.alt||"")}catch(x){}
-    log("최초 클릭",{target:desc});
+    try{
+      var t=e.target;if(t&&t.nodeType!==1)t=t.parentElement;if(!t||isField(t))return;
+      var el=findAct(t);if(!el)return;
+      if(el.tagName==="SELECT"||(el.tagName==="INPUT"&&el.type==="range"))return;   /* 이 둘은 값이 바뀔 때(아래) 기록 */
+      /* 글자(label)를 누르면 브라우저가 연결된 칸을 한 번 더 눌러 줌 → 두 번 안 남게 */
+      var now=Date.now();if(el===labCtl&&now-labAt<400){labCtl=null;return}
+      if(el.tagName==="LABEL"){labCtl=el.control||null;labAt=now}
+      rec("클릭",el,nameOf(el));
+    }catch(x){}
+  },true);
+  /* 드롭다운(날씨 고르기 등)·슬라이더(볼륨)는 값을 바꿨을 때 1건 */
+  addEventListener("change",function(e){
+    try{
+      var el=e.target;if(!el||!(el.tagName==="SELECT"||(el.tagName==="INPUT"&&el.type==="range")))return;
+      var lb=el.getAttribute("aria-label")||el.getAttribute("title")||(el.id?"#"+el.id:el.tagName.toLowerCase());
+      var v=el.tagName==="SELECT"?(el.options[el.selectedIndex]||{}).text||el.value:el.value;
+      rec("선택",el,one40(lb)+" → "+one40(v));
+    }catch(x){}
   },true);
 })();
 </script>
