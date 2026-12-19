@@ -42,16 +42,30 @@
 
   var inflight={};
   function drop(id){lset(QK,lget(QK,[]).filter(function(x){return x.id!==id}))}
+  function ok(item,how){drop(item.id);lset(EK,null);show("✅ "+how+" "+item.f.category.stringValue+" / "+item.f.result.stringValue+" "+item.f.kst.stringValue)}
+  function fail(item,how,e){var m=how+" "+String(e&&(e.code||e.message)||e);lset(EK,{at:kst(new Date()),err:m});show("❌ "+m)}
+  function plain(f){var o={};for(var k in f){o[k]=f[k].timestampValue?new Date(f[k].timestampValue):f[k].stringValue}return o}
+  /* 1순위: 사이트가 방명록 쓸 때 쓰는 Firebase 연결 그대로 사용 / 10초 안에 준비 안 되면 REST로 */
   function send(item){
-    if(!item||!item.col||inflight[item.id])return;inflight[item.id]=1;
+    if(!item||!item.col||inflight[item.id])return;inflight[item.id]=1;attempt(item,0);
+  }
+  function attempt(item,tries){
+    var fb=window.firebase;
+    if(!(fb&&fb.apps&&fb.apps.length&&fb.firestore)){
+      if(tries<20){setTimeout(function(){attempt(item,tries+1)},500);return}
+      return rest(item);
+    }
+    fb.firestore().collection(item.col).doc(item.id).set(plain(item.f))
+      .then(function(){ok(item,"SDK")},function(e){fail(item,"SDK",e)})
+      .then(function(){delete inflight[item.id]});
+  }
+  function rest(item){
     fetch(ROOT+item.col+"?documentId="+encodeURIComponent(item.id)+"&key="+KEY,{
       method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({fields:item.f})
     }).then(function(r){
-      if(r.ok||r.status===409){drop(item.id);lset(EK,null);show("✅ "+item.f.category.stringValue+" / "+item.f.result.stringValue+" "+item.f.kst.stringValue);return}
+      if(r.ok||r.status===409)return ok(item,"REST");
       return r.text().then(function(t){throw new Error(r.status+" "+t.replace(/\s+/g," ").slice(0,200))});
-    }).catch(function(e){
-      var m=String(e&&e.message||e);lset(EK,{at:kst(new Date()),err:m});show("❌ 실패: "+m);
-    }).then(function(){delete inflight[item.id]});
+    }).catch(function(e){fail(item,"REST",e)}).then(function(){delete inflight[item.id]});
   }
   /* 기기에 먼저 적어 두고 보낸 뒤, 성공하면 지움 → 끊겨도 다음 방문 때 다시 보냄 */
   function log(kind,extra){
