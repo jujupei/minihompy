@@ -8,7 +8,7 @@
 (function(){
   var ROOT="https://firestore.googleapis.com/v1/projects/jujupeisz/databases/(default)/documents/";
   var KEY="AIzaSyCUJnIxxLKGYG_iFUtz44AUmlJgP6S1USg";
-  var CAT={"방문":["visit_log","방문"],"새로고침":["reload_log","새로고침"],"클릭":["click_log","클릭"],"선택":["click_log","선택"],"작성":["write_log","작성·수정"],"수정":["write_log","작성·수정"],"삭제":["delete_log","삭제"]};
+  var CAT={"방문":["visit_log","방문"],"새로고침":["reload_log","새로고침"],"클릭":["click_log","클릭"],"이동":["click_log","이동"],"선택":["click_log","선택"],"작성":["write_log","작성·수정"],"수정":["write_log","작성·수정"],"삭제":["delete_log","삭제"]};
   var QK="mh_logq3", EK="mh_logerr";
   var DEBUG=/[?&]logtest\b/.test(location.search);
   function pad(n,l){n=String(n);while(n.length<(l||2))n="0"+n;return n}
@@ -175,7 +175,7 @@
   var nClick=0,lastKey="",lastAt=0,labCtl=null,labAt=0;
   function rec(kind,el,label){
     if(nClick>=400)return;
-    var area=areaOf(el),desc=(area?"["+area+"] ":"")+label,now=Date.now();
+    var area=kind==="이동"?"":areaOf(el),desc=(area?"["+area+"] ":"")+label,now=Date.now();
     if(desc===lastKey&&now-lastAt<500)return;
     lastKey=desc;lastAt=now;nClick++;
     log(kind,{target:desc});
@@ -188,6 +188,11 @@
       /* 글자(label)를 누르면 브라우저가 연결된 칸을 한 번 더 눌러 줌 → 두 번 안 남게 */
       var now=Date.now();if(el===labCtl&&now-labAt<400){labCtl=null;return}
       if(el.tagName==="LABEL"){labCtl=el.control||null;labAt=now}
+      /* 메뉴(카테고리) 이동은 '어디 → 어디'로 남김. 예) 이동: 방명록 → 다이어리 */
+      if(el.closest&&el.closest("#tabs")&&el.dataset&&el.dataset.t){
+        var tn=function(k){var b=document.querySelector('#tabs button[data-t="'+k+'"]');return b?b.textContent.replace(/\s+/g," ").trim():String(k)};
+        var from=window.current||"";rec("이동",el,(from?tn(from):"?")+" → "+tn(el.dataset.t));return;
+      }
       rec("클릭",el,nameOf(el));
     }catch(x){}
   },true);
@@ -700,7 +705,16 @@ document.getElementById('today').textContent=10;
 document.getElementById('total').textContent=261018;
 
 /* ---------- 기분 & 프로필 ---------- */
-const mood=document.getElementById('mood');mood.selectedIndex=store.get('mood',0);mood.onchange=()=>store.set('mood',mood.selectedIndex);
+/* 기분은 공유 저장소(config/mood)에 저장 → 바꾸면 지금 보고 있는 사람 화면까지 모두 바로 바뀜
+   (저장소 연결 전·연결 안 될 때는 이 기기에 저장해 둔 값으로 먼저 보여 줌) */
+const mood=document.getElementById('mood');mood.selectedIndex=store.get('mood',0);
+function applyMood(v){if(!v)return;let i=typeof v.i==='number'?v.i:-1;
+  if(v.label){const j=[...mood.options].findIndex(o=>o.text===v.label);if(j>=0)i=j}
+  if(i>=0&&i<mood.options.length&&mood.selectedIndex!==i)mood.selectedIndex=i;if(i>=0)store.set('mood',i)}
+mood.onchange=()=>{const i=mood.selectedIndex;store.set('mood',i);
+  if(!DB){alert('기분을 저장하지 못했어요. 잠시 후 다시 바꿔 주세요.');return}
+  DB.doc('config/mood').set({i,label:mood.options[i].text,at:Date.now(),by:ME})
+    .catch(err=>{alert('기분을 저장하지 못했어요 ('+(err&&err.code||'오류')+')')})};
 const pt=document.getElementById('ptext');const savedPt=store.get('ptext',null);if(savedPt)pt.textContent=savedPt;pt.oninput=()=>store.set('ptext',pt.textContent);
 
 /* ---------- 픽셀 미니미 ---------- */
@@ -885,6 +899,7 @@ function sharedDone(){sharedReady=ilReady=gbReady=phReady=true;diaryReady=true;r
   try{db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
   try{ME=localStorage.getItem('mh_me');if(!ME){ME='d_'+Math.random().toString(36).slice(2,12);localStorage.setItem('mh_me',ME)}}catch(e){ME=null}
   DB=db;diaryDb=db;canWrite=true;
+  db.doc('config/mood').onSnapshot(d=>{if(d.exists)applyMood(d.data())},()=>{});
   db.collection('diary').onSnapshot(snap=>{for(const k in DIARY)delete DIARY[k];snap.docs.forEach(d=>{const v=d.data();if(d.exists&&v&&String(v.text||'').trim()){const day=d.id.slice(0,10);(DIARY[day]=DIARY[day]||[]).push({...v,id:d.id})}});for(const k in DIARY)DIARY[k].sort((a,b)=>(a.at||a.updatedAt||0)-(b.at||b.updatedAt||0));diaryErr='';diaryReady=true;rerenderDiary()},
     err=>{diaryErr='다이어리를 불러오지 못했어요. 잠시 후 새로고침해 주세요.';diaryReady=true;rerenderDiary()});
   db.collection('ilchon').onSnapshot(snap=>{ilchon=snap.docs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id})).sort((x,y)=>(y.at||0)-(x.at||0));ilErr='';ilReady=true;renderIl()},
