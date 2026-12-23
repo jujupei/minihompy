@@ -202,12 +202,13 @@ function logout(){dropCache();lrm(HK);if(auth)A.signOut(auth);else toast("연결
 /* ---------- 한 줄로 정리 ---------- */
 function device(ua){
   ua=String(ua||"");var me=/^\(나\)\s*/.test(ua);ua=ua.replace(/^\(나\)\s*/,"");
-  var ip="",im=/\s*\[IP ([0-9a-fA-F:.]+)\]$/.exec(ua);if(im){ip=im[1];ua=ua.slice(0,im.index)}   /* 방문·새로고침 기록 끝에 붙은 접속 IP */
+  var ip="",im=/\s*\[IP ([0-9a-fA-F:.]+)\]$/.exec(ua);if(im){ip=im[1];ua=ua.slice(0,im.index)}
+  var no="",nm=/\s*\[IP 없음: ([^\]]*)\]$/.exec(ua);if(nm){no=nm[1];ua=ua.slice(0,nm.index)}   /* 방문·새로고침 기록 끝에 붙은 접속 IP */
   var os=/iPhone/.test(ua)?"iPhone":/iPad/.test(ua)?"iPad":/Android/.test(ua)?"Android":/Macintosh/.test(ua)?"Mac":/Windows/.test(ua)?"Windows":/Linux/.test(ua)?"Linux":"기타";
   var br=/KAKAOTALK/i.test(ua)?"카카오톡":/Instagram/.test(ua)?"인스타그램":/NAVER\(inapp/.test(ua)?"네이버앱":/FBAN|FBAV/.test(ua)?"페이스북":/ Line\//.test(ua)?"라인":
     /SamsungBrowser/.test(ua)?"삼성 인터넷":/Whale/.test(ua)?"웨일":/EdgiOS|Edg\//.test(ua)?"Edge":/CriOS/.test(ua)?"Chrome":/FxiOS/.test(ua)?"Firefox":
     /Chrome\//.test(ua)?"Chrome":/Firefox\//.test(ua)?"Firefox":/Safari\//.test(ua)?"Safari":"브라우저";
-  return {me:me,ip:ip,short:os+" · "+br,full:ua};
+  return {me:me,ip:ip,no:no,short:os+" · "+br,full:ua};
 }
 function kindOf(col,content){
   if(col==="visit_log")return "방문";if(col==="reload_log")return "새로고침";
@@ -226,6 +227,11 @@ function rows(){
       if(pm){key=col+"/"+pm[1];(parts[key]=parts[key]||{col:col,base:pm[1],v:v,list:[]}).list.push({n:+pm[2],c:String(v.content||""),id:id});continue}
       out[col+"/"+id]={col:col,id:id,time:v.time,content:String(v.content||""),dev:v.device,refs:[col+"/"+id]};
     }
+  });
+  /* '…_ip' = 먼저 저장된 방문 기록에 나중에 확인된 IP를 채워 주는 기록 → 원래 줄에 합침 */
+  Object.keys(out).forEach(function(k){
+    if(!/_ip$/.test(k))return;var b=out[k.slice(0,-3)];if(!b)return;
+    b.dev=out[k].dev;b.refs=b.refs.concat(out[k].refs);delete out[k];
   });
   for(key in parts){
     var P=parts[key];P.list.sort(function(a,b){return a.n-b.n});
@@ -271,7 +277,7 @@ function render(){
     dayKeys.push(r.key);
     var isNew=ready&&known.__init&&!known[r.col+"/"+r.id];
     dayRows.push('<div class="row k-'+esc(r.kind)+(isNew?" new":"")+(sel[r.key]?" on":"")+(openKey===r.key?" open":"")+'" data-key="'+esc(r.key)+'"><div class="ck"></div><div class="t">'+esc(tm)+'</div><div class="c"><span class="tag">'+esc(r.kind)+'</span>'+esc(r.text)+'</div>'+
-      '<div class="d">'+(r.d.me?'<span class="me">(나)</span> ':'')+esc(r.d.short)+(r.d.ip?' · <span class="ip">'+esc(r.d.ip)+'</span>':'')+'<div class="ua">'+esc(r.d.full)+'</div><button class="del1" data-del="'+esc(r.key)+'">이 기록 삭제</button></div></div>');
+      '<div class="d">'+(r.d.me?'<span class="me">(나)</span> ':'')+esc(r.d.short)+(r.d.ip?' · <span class="ip">'+esc(r.d.ip)+'</span>':r.d.no?' · IP 없음 ('+esc(r.d.no)+')':'')+'<div class="ua">'+esc(r.d.full)+'</div><button class="del1" data-del="'+esc(r.key)+'">이 기록 삭제</button></div></div>');
   });
   flush();
   list.innerHTML=h+moreBtn(ready);bindMore();

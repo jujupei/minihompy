@@ -103,7 +103,7 @@
   function flush(){try{lget(QK,[]).forEach(send)}catch(e){}}
   function flushReady(){try{var n=Date.now();lget(QK,[]).forEach(function(x){if(!(x&&x.w>n))send(x)})}catch(e){}}   /* 접속 IP를 기다리는 중인 기록은 건너뜀 */
 
-  /* 접속 IP: 방문·새로고침 기록의 device 칸 맨 뒤에 ' [IP 1.2.3.4]'로 붙임 (칸을 새로 만들지 않음)
+  /* 접속 IP: 모든 기록의 device 칸 맨 뒤에 ' [IP 1.2.3.4]'로 붙임 (칸을 새로 만들지 않음)
      브라우저는 자기 공인 IP를 모르기 때문에 외부 IP 확인 서비스에 물어봄. 앞의 것이 안 되면 다음 것으로.
      12초 안에 못 알아내거나 그 전에 페이지를 나가면 IP 대신 이유를 남김 (기록 페이지에서 그 줄을 누르면 보임) */
   var IPS=["https://api.ipify.org","https://api64.ipify.org","https://icanhazip.com"],IPWAIT=12000;
@@ -119,34 +119,43 @@
       },i*1000);
     });
   }
-  function logEntry(kind){
-    if(isMe())return log(kind);      /* (나)로 표시된 내 기기는 IP를 조회하지도 남기지도 않음 */
-    var items=build(kind),q=lget(QK,[]).filter(function(x){return x&&x.col});
-    var ua=items[0].f.device.stringValue.slice(0,340);
-    function mark(x,t){x.f.device=S(ua+" ["+t+"]",400)}
-    items.forEach(function(x){x.w=Date.now()+IPWAIT+500;mark(x,"IP 없음: 확인 전에 나감")});   /* 기다리는 중에 나가면 이대로 전송됨 */
-    q=q.concat(items);if(q.length>200)q=q.slice(-200);lset(QK,q);
-    flushReady();
+  /* IP 조회는 페이지를 열 때 1번, 그 결과를 이후의 모든 기록(방문·이동·클릭·작성 등)에 붙임
+     조회가 끝나기 전에 생긴 기록은 waiting에서 잠깐 기다렸다가 결과와 함께 전송 */
+  var ipRes=null,ipAt=0,ipBusy=false,waiting=[],early={};
+  function mark(x,t){var ua=x.f.device.stringValue.replace(/ \[IP[^\]]*\]$/,"").slice(0,340);x.f.device=S(ua+" ["+t+"]",400)}
+  function ipTag(r){return r.ip?"IP "+r.ip:"IP 없음: "+r.why}
+  function enqueue(items){var q=lget(QK,[]).filter(function(x){return x&&x.col}).concat(items);if(q.length>200)q=q.slice(-200);lset(QK,q)}
+  function lookup(){
+    if(ipBusy||isMe())return;ipBusy=true;ipRes=null;
     getIP(function(ip,why){
-      items.forEach(function(x){
-        delete x.w;
-        mark(x,ip?"IP "+ip:"IP 없음: "+why);
-        lset(QK,lget(QK,[]).map(function(y){return y&&y.id===x.id?x:y}));
+      ipBusy=false;ipRes={ip:ip,why:why};ipAt=Date.now();
+      var w=waiting;waiting=[];
+      w.forEach(function(x){
+        delete x.w;mark(x,ipTag(ipRes));
+        if(early[x.id]){
+          /* 확인 전에 화면을 벗어나 'IP 없음'으로 이미 저장된 방문 → 저장된 기록은 고칠 수 없으니 '_ip' 기록을 하나 더 보냄 (기록 페이지가 한 줄로 합침) */
+          if(!ip||!(x.col==="visit_log"||x.col==="reload_log"))return;
+          x={col:x.col,id:x.id+"_ip",f:x.f};enqueue([x]);
+        }else lset(QK,lget(QK,[]).map(function(y){return y&&y.id===x.id?x:y}));
         send(x);
       });
     });
   }
+  function submit(items){
+    if(isMe()){enqueue(items);items.forEach(send);flushReady();return}      /* (나)로 표시된 내 기기는 IP를 조회하지도 남기지도 않음 */
+    if(ipRes){items.forEach(function(x){mark(x,ipTag(ipRes))});enqueue(items);items.forEach(send);flushReady();return}
+    items.forEach(function(x){x.w=Date.now()+IPWAIT+500;mark(x,"IP 없음: 확인 전에 나감")});   /* 기다리는 중에 나가면 이대로 전송됨 */
+    enqueue(items);waiting=waiting.concat(items);flushReady();lookup();
+  }
+  function flushAll(){waiting.forEach(function(x){early[x.id]=1;send(x)});flush()}
   setInterval(function(){if(navigator.onLine!==false)flushReady()},15000);
-  addEventListener("online",flush);
-  addEventListener("pagehide",flush);
-  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")flush()});
+  addEventListener("online",function(){flushReady();lookup()});      /* 와이파이↔데이터로 바뀌면 IP도 바뀌므로 다시 조회 */
+  addEventListener("pagehide",flushAll);
+  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")flushAll();else if(ipAt&&Date.now()-ipAt>60000)lookup()});
   /* 기기에 먼저 적어 두고 보낸 뒤, 성공하면 지움 → 끊겨도 다음 방문 때 다시 보냄 */
   function log(kind,extra){
     if(!CAT[kind])return;
-    var items=build(kind,extra);
-    var q=lget(QK,[]).filter(function(x){return x&&x.col});q=q.concat(items);if(q.length>200)q=q.slice(-200);lset(QK,q);
-    items.forEach(send);          /* 이번 기록은 기기 저장이 안 되는 환경(사생활 보호 모드 등)이어도 바로 보냄 */
-    flushReady();                 /* 예전에 못 보낸 기록도 같이 */
+    submit(build(kind,extra));
   }
 
   /* 글 작성·수정·삭제 기록 (다이어리·사진첩·일촌평·방명록에서 성공 시 호출) */
@@ -155,7 +164,7 @@
   /* 진입: 새로고침이면 '새로고침', 그 외(주소 입력·링크·뒤로가기)는 '방문' */
   var nav="";try{var n=performance.getEntriesByType("navigation")[0];nav=n&&n.type||""}catch(e){}
   if(!nav){try{nav=performance.navigation.type===1?"reload":""}catch(e){}}
-  logEntry(nav==="reload"?"새로고침":"방문");
+  log(nav==="reload"?"새로고침":"방문");
 
   /* 클릭할 때마다 기록 (같은 페이지 안에서 메뉴·버튼·사진·달력 등을 누를 때마다 1건)
      - 버튼·링크·메뉴·사진처럼 눌러서 뭔가 되는 곳만 남김. 빈 곳·글자 칸(입력창) 클릭은 안 남김
