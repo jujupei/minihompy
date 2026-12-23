@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>미니홈피 기록</title>
+<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+<link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js" crossorigin>
 <style>
 :root{--blue:#5f9cc4;--blue-d:#3f7aa3;--bg:#eef4f8;--line:#dbe5ec;--ink:#24323d;--sub:#7a8a96}
 *{box-sizing:border-box}
@@ -93,9 +98,6 @@ body.sel main{padding-bottom:110px}
 </div></div>
 <div id="toast" class="hide"></div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
 (function(){
 'use strict';
@@ -103,7 +105,8 @@ var FB_CONFIG={apiKey:"AIzaSyCUJnIxxLKGYG_iFUtz44AUmlJgP6S1USg",authDomain:"juju
 /* 로그 5종 컬렉션 */
 var COLS=["visit_log","reload_log","click_log","write_log","delete_log"];
 var KINDS=["전체","방문","새로고침","이동","클릭","선택","작성","수정","삭제"];
-var STEP=150;                         /* 컬렉션마다 한 번에 불러오는 개수 (더 보기 누르면 150개씩 추가) */
+var STEP=60;                          /* 컬렉션마다 한 번에 불러오는 개수 (더 보기 누르면 60개씩 추가) */
+var SDK="https://www.gstatic.com/firebasejs/10.12.2/";
 
 var $=function(id){return document.getElementById(id)};
 var list=$("list"),who=$("who"),chips=$("chips"),bar=$("bar");
@@ -115,9 +118,20 @@ function lset(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function fitHeader(){document.documentElement.style.setProperty("--hh",$("hd").offsetHeight+"px")}
 addEventListener("resize",fitHeader);
 
-if(!window.firebase){panel("연결할 수 없어요","Firebase를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.");return}
-firebase.initializeApp(FB_CONFIG);
-var auth=firebase.auth(),db=firebase.firestore();
+var A,F,auth=null,db=null;             /* Firebase 로그인·DB 모듈 (맨 아래 boot에서 불러옴) */
+
+/* 마지막으로 본 기록을 이 브라우저에 저장 → 다음에 열 때 바로 표시. 로그아웃하면 지움 */
+var CK="mhlv_cache",HK="mhlv_in",wasIn=lget(HK,false),saveT;
+function lrm(k){try{localStorage.removeItem(k)}catch(e){}}
+function dropCache(){clearTimeout(saveT);lrm(CK)}
+function saveCache(){
+  clearTimeout(saveT);
+  saveT=setTimeout(function(){
+    var u=auth&&auth.currentUser;if(!u||denied||!COLS.every(function(c){return firstLoad[c]}))return;
+    var o={};COLS.forEach(function(c){o[c]={};Object.keys(docs[c]||{}).sort().slice(0,STEP).forEach(function(id){o[c][id]=docs[c][id]})});
+    lset(CK,{uid:u.uid,email:u.email||"",docs:o});
+  },800);
+}
 
 function panel(title,html,btns){
   chips.hidden=true;bar.hidden=true;if(window.__selReset)window.__selReset();
@@ -132,10 +146,10 @@ function showLogin(){
   $("gBtn").onclick=login;
 }
 function login(){
-  var p=new firebase.auth.GoogleAuthProvider();p.setCustomParameters({prompt:"select_account"});
-  auth.signInWithPopup(p).catch(function(e){
+  var p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:"select_account"});
+  A.signInWithPopup(auth,p).catch(function(e){
     var c=e&&e.code||"";
-    if(c==="auth/popup-blocked"||c==="auth/operation-not-supported-in-this-environment")return auth.signInWithRedirect(p).catch(authErr);
+    if(c==="auth/popup-blocked"||c==="auth/operation-not-supported-in-this-environment")return A.signInWithRedirect(auth,p).catch(authErr);
     if(c==="auth/popup-closed-by-user"||c==="auth/cancelled-popup-request")return;
     authErr(e);
   });
@@ -148,7 +162,6 @@ function authErr(e){
     return panel("로그인 설정이 하나 남았어요",'<ol><li>Firebase 콘솔 → <b>Authentication</b> → <b>Sign-in method</b></li><li><b>Google</b>을 눌러 <b>사용 설정</b> → 저장</li></ol>','<button class="btn" id="gBtn">다시 로그인</button>'),$("gBtn").onclick=login;
   panel("로그인하지 못했어요","<p><code>"+esc(c)+"</code></p>",'<button class="btn" id="gBtn">다시 시도</button>');$("gBtn").onclick=login;
 }
-auth.getRedirectResult().catch(authErr);
 
 /* ---------- 기록 불러오기 (실시간) ---------- */
 var docs={};          /* 컬렉션별 문서: docs[col][id]={...} */
@@ -159,10 +172,11 @@ function listen(){
   unsubs.forEach(function(u){try{u()}catch(e){}});unsubs=[];
   COLS.forEach(function(col){
     docs[col]=docs[col]||{};
-    var q=db.collection(col).orderBy(firebase.firestore.FieldPath.documentId()).limit(limitN);
-    unsubs.push(q.onSnapshot(function(snap){
+    var q=F.query(F.collection(db,col),F.orderBy(F.documentId()),F.limit(limitN));
+    unsubs.push(F.onSnapshot(q,{includeMetadataChanges:true},function(snap){
+      if(snap.metadata.fromCache&&!firstLoad[col])return;      /* 서버 답이 오기 전 빈 결과로 화면을 덮지 않기 */
       var m={};snap.forEach(function(d){m[d.id]=d.data()});docs[col]=m;firstLoad[col]=true;
-      setLive(true);render();
+      setLive(!snap.metadata.fromCache);renderSoon();saveCache();
     },function(e){
       setLive(false);
       if(e&&e.code==="permission-denied"){if(!denied){denied=true;showDenied()}return}
@@ -170,14 +184,20 @@ function listen(){
     }));
   });
 }
+/* 5개 컬렉션이 잇달아 도착해도 화면은 한 번만 다시 그리기 */
+var rafOn=false;
+function renderSoon(){if(rafOn)return;rafOn=true;setTimeout(function(){rafOn=false;if(auth&&auth.currentUser)render()},30)}
 function setLive(on){$("live").className=on?"":"off";$("liveTxt").textContent=on?"실시간":"끊김"}
 function showDenied(){
+  dropCache();
   var u=auth.currentUser,em=u&&u.email||"(이메일 없음)";
   panel("이 계정은 볼 권한이 없어요",
     '<p>지금 로그인한 계정: <code>'+esc(em)+'</code></p><p>이 계정이 주인이 맞다면 Firebase 규칙의 <code>OWNER_EMAIL</code> 자리에 위 주소를 넣고 게시해 주세요.</p>',
     '<button class="btn" onclick="location.reload()">게시했어요, 다시 열기</button> <button class="btn ghost" id="outBtn">다른 계정으로</button>');
-  $("outBtn").onclick=function(){auth.signOut()};
+  $("outBtn").onclick=logout;
 }
+
+function logout(){dropCache();lrm(HK);if(auth)A.signOut(auth);else toast("연결 중이에요. 잠시 후 다시 눌러 주세요")}
 
 /* ---------- 한 줄로 정리 ---------- */
 function device(ua){
@@ -293,13 +313,14 @@ list.addEventListener("click",function(e){
 var toastT;function toast(m){var t=$("toast");t.textContent=m;t.classList.remove("hide");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.add("hide")},2600)}
 function removeKeys(keys){
   keys=keys.filter(function(k){return byKey[k]});if(!keys.length||busy)return;
+  if(!auth||!auth.currentUser){toast("연결 중이에요. 잠시 후 다시 눌러 주세요");return}
   var one=keys.length===1&&byKey[keys[0]],what=one?'"'+(one.kind+(one.text?" "+one.text:"")).slice(0,40)+'"':keys.length+"건";
   if(!confirm(what+" 기록을 삭제할까요?\nFirebase에서도 지워지고 되돌릴 수 없어요."))return;
   var refs=[];keys.forEach(function(k){refs=refs.concat(byKey[k].refs||[k])});
   busy=true;updSel();
   var chunks=[];for(var i=0;i<refs.length;i+=400)chunks.push(refs.slice(i,i+400));
   var p=Promise.resolve();
-  chunks.forEach(function(c){p=p.then(function(){var b=db.batch();c.forEach(function(path){b.delete(db.doc(path))});return b.commit()})});
+  chunks.forEach(function(c){p=p.then(function(){var b=F.writeBatch(db);c.forEach(function(path){b.delete(F.doc(db,path))});return b.commit()})});
   p.then(function(){busy=false;keys.forEach(function(k){delete sel[k]});openKey=null;toast(keys.length+"건 삭제했어요");if(selMode)setSel(false);else render()},
     function(e){busy=false;updSel();
       if(e&&e.code==="permission-denied")alert("삭제 권한이 없어요.\nFirebase 규칙의 로그 5줄에서 'allow read'를 'allow read, delete'로 바꾸고 게시해 주세요.");
@@ -307,15 +328,38 @@ function removeKeys(keys){
 }
 
 window.__selReset=function(){selMode=false;sel={};document.body.classList.remove("sel");$("selbar").hidden=true;$("selBtn").textContent="선택"};
-auth.onAuthStateChanged(function(u){
-  unsubs.forEach(function(x){try{x()}catch(e){}});unsubs=[];docs={};firstLoad={};known={};started=false;denied=false;limitN=STEP;
-  if(!u)return showLogin();
+function onUser(u){
+  unsubs.forEach(function(x){try{x()}catch(e){}});unsubs=[];firstLoad={};known={};denied=false;limitN=STEP;
+  if(!u){
+    docs={};started=false;dropCache();lrm(HK);
+    if(wasIn){location.reload();return}      /* 로그인 창 준비까지 포함해 새로 열기 */
+    return showLogin();
+  }
+  lset(HK,true);
+  if(!cached||cached.uid!==u.uid){docs={};started=false;dropCache();list.innerHTML='<div class="empty">불러오는 중…</div>'}
+  cached=null;
   who.innerHTML=esc(u.email||"")+'<br><button id="outBtn2">로그아웃</button>';
-  $("outBtn2").onclick=function(){auth.signOut()};
-  list.innerHTML='<div class="empty">불러오는 중…</div>';
+  $("outBtn2").onclick=logout;
   listen();
-});
+}
+
+/* ---------- 시작 ---------- */
 fitHeader();
+var cached=wasIn?lget(CK,null):null;
+if(cached&&cached.docs){docs=cached.docs;who.textContent=cached.email||"";render()}   /* 저장해 둔 기록 먼저 표시 */
+else{cached=null;list.innerHTML='<div class="empty">불러오는 중…</div>'}
+Promise.all([import(SDK+"firebase-app.js"),import(SDK+"firebase-auth.js"),import(SDK+"firebase-firestore.js")]).then(function(m){
+  var app=m[0].initializeApp(FB_CONFIG);A=m[1];F=m[2];
+  /* 이미 로그인한 기기에서는 Google 로그인 창 모듈을 불러오지 않음 (모바일에서 가장 오래 기다리던 부분) */
+  var opt={persistence:[A.indexedDBLocalPersistence,A.browserLocalPersistence]};
+  if(!wasIn)opt.popupRedirectResolver=A.browserPopupRedirectResolver;
+  auth=A.initializeAuth(app,opt);db=F.getFirestore(app);
+  if(!wasIn)A.getRedirectResult(auth).catch(authErr);
+  A.onAuthStateChanged(auth,onUser);
+}).catch(function(){
+  if(cached){$("liveTxt").textContent="연결 안 됨";return}
+  panel("연결할 수 없어요","<p>Firebase를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.</p>",'<button class="btn" onclick="location.reload()">새로고침</button>');
+});
 })();
 </script>
 </body>
