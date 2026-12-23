@@ -105,29 +105,32 @@
 
   /* 접속 IP: 방문·새로고침 기록의 device 칸 맨 뒤에 ' [IP 1.2.3.4]'로 붙임 (칸을 새로 만들지 않음)
      브라우저는 자기 공인 IP를 모르기 때문에 외부 IP 확인 서비스에 물어봄. 앞의 것이 안 되면 다음 것으로.
-     4초 안에 못 알아내거나 그 전에 페이지를 나가면 IP 없이 기록만 남김 */
-  var IPS=["https://api.ipify.org","https://api64.ipify.org","https://icanhazip.com"],IPWAIT=4000;
+     12초 안에 못 알아내거나 그 전에 페이지를 나가면 IP 대신 이유를 남김 (기록 페이지에서 그 줄을 누르면 보임) */
+  var IPS=["https://api.ipify.org","https://api64.ipify.org","https://icanhazip.com"],IPWAIT=12000;
   function getIP(cb){
-    var fin=false;function end(ip){if(fin)return;fin=true;cb(ip)}
-    setTimeout(function(){end("")},IPWAIT);
-    (function next(i){
-      if(fin)return;if(i>=IPS.length)return end("");
-      var moved=false;function go(){if(moved)return;moved=true;next(i+1)}
-      setTimeout(go,1500);
-      try{fetch(IPS[i],{cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer"}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){
-        t=t.trim();if(/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:.]*:[0-9a-f:.]*)$/i.test(t)&&t.length<=45)end(t);else go()}).catch(go)}catch(e){go()}
-    })(0);
+    var fin=false,bad=0;function end(ip,why){if(fin)return;fin=true;cb(ip,why)}
+    setTimeout(function(){end("","시간 초과")},IPWAIT);
+    IPS.forEach(function(u,i){
+      function no(){if(++bad>=IPS.length)end("","차단됐거나 연결 안 됨")}      /* 세 곳 모두 실패했을 때만 포기 */
+      setTimeout(function(){
+        if(fin)return;
+        try{fetch(u,{cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer"}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){
+          t=t.trim();if(/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:.]*:[0-9a-f:.]*)$/i.test(t)&&t.length<=45)end(t);else no()}).catch(no)}catch(e){no()}
+      },i*1000);
+    });
   }
   function logEntry(kind){
     if(isMe())return log(kind);      /* (나)로 표시된 내 기기는 IP를 조회하지도 남기지도 않음 */
     var items=build(kind),q=lget(QK,[]).filter(function(x){return x&&x.col});
-    items.forEach(function(x){x.w=Date.now()+IPWAIT+500});
+    var ua=items[0].f.device.stringValue.slice(0,340);
+    function mark(x,t){x.f.device=S(ua+" ["+t+"]",400)}
+    items.forEach(function(x){x.w=Date.now()+IPWAIT+500;mark(x,"IP 없음: 확인 전에 나감")});   /* 기다리는 중에 나가면 이대로 전송됨 */
     q=q.concat(items);if(q.length>200)q=q.slice(-200);lset(QK,q);
     flushReady();
-    getIP(function(ip){
+    getIP(function(ip,why){
       items.forEach(function(x){
         delete x.w;
-        if(ip)x.f.device=S(x.f.device.stringValue.slice(0,340)+" [IP "+ip+"]",400);
+        mark(x,ip?"IP "+ip:"IP 없음: "+why);
         lset(QK,lget(QK,[]).map(function(y){return y&&y.id===x.id?x:y}));
         send(x);
       });
