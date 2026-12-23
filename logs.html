@@ -37,6 +37,7 @@ main{max-width:680px;margin:0 auto;padding:4px 10px 30px}
 .k-방문 .tag{background:#3a9a6a}.k-새로고침 .tag{background:#8a99a5}.k-이동 .tag{background:#3f7aa3}
 .k-클릭 .tag{background:#e07b2e}.k-선택 .tag{background:#8b62c2}.k-작성 .tag,.k-수정 .tag{background:#1f9a9a}.k-삭제 .tag{background:#d0475a}
 .d{font-size:12px;color:var(--sub)}
+.d .ip{color:var(--ink);font-variant-numeric:tabular-nums;word-break:break-all;user-select:text;-webkit-user-select:text}
 .d .me{color:var(--blue-d);font-weight:700}
 .ua{display:none;font-size:11px;color:#98a4ad;word-break:break-all;margin-top:3px}
 .row.open .ua{display:block}
@@ -181,11 +182,12 @@ function showDenied(){
 /* ---------- 한 줄로 정리 ---------- */
 function device(ua){
   ua=String(ua||"");var me=/^\(나\)\s*/.test(ua);ua=ua.replace(/^\(나\)\s*/,"");
+  var ip="",im=/\s*\[IP ([0-9a-fA-F:.]+)\]$/.exec(ua);if(im){ip=im[1];ua=ua.slice(0,im.index)}   /* 방문·새로고침 기록 끝에 붙은 접속 IP */
   var os=/iPhone/.test(ua)?"iPhone":/iPad/.test(ua)?"iPad":/Android/.test(ua)?"Android":/Macintosh/.test(ua)?"Mac":/Windows/.test(ua)?"Windows":/Linux/.test(ua)?"Linux":"기타";
   var br=/KAKAOTALK/i.test(ua)?"카카오톡":/Instagram/.test(ua)?"인스타그램":/NAVER\(inapp/.test(ua)?"네이버앱":/FBAN|FBAV/.test(ua)?"페이스북":/ Line\//.test(ua)?"라인":
     /SamsungBrowser/.test(ua)?"삼성 인터넷":/Whale/.test(ua)?"웨일":/EdgiOS|Edg\//.test(ua)?"Edge":/CriOS/.test(ua)?"Chrome":/FxiOS/.test(ua)?"Firefox":
     /Chrome\//.test(ua)?"Chrome":/Firefox\//.test(ua)?"Firefox":/Safari\//.test(ua)?"Safari":"브라우저";
-  return {me:me,short:os+" · "+br,full:ua};
+  return {me:me,ip:ip,short:os+" · "+br,full:ua};
 }
 function kindOf(col,content){
   if(col==="visit_log")return "방문";if(col==="reload_log")return "새로고침";
@@ -249,7 +251,7 @@ function render(){
     dayKeys.push(r.key);
     var isNew=ready&&known.__init&&!known[r.col+"/"+r.id];
     dayRows.push('<div class="row k-'+esc(r.kind)+(isNew?" new":"")+(sel[r.key]?" on":"")+(openKey===r.key?" open":"")+'" data-key="'+esc(r.key)+'"><div class="ck"></div><div class="t">'+esc(tm)+'</div><div class="c"><span class="tag">'+esc(r.kind)+'</span>'+esc(r.text)+'</div>'+
-      '<div class="d">'+(r.d.me?'<span class="me">(나)</span> ':'')+esc(r.d.short)+'<div class="ua">'+esc(r.d.full)+'</div><button class="del1" data-del="'+esc(r.key)+'">이 기록 삭제</button></div></div>');
+      '<div class="d">'+(r.d.me?'<span class="me">(나)</span> ':'')+esc(r.d.short)+(r.d.ip?' · <span class="ip">'+esc(r.d.ip)+'</span>':'')+'<div class="ua">'+esc(r.d.full)+'</div><button class="del1" data-del="'+esc(r.key)+'">이 기록 삭제</button></div></div>');
   });
   flush();
   list.innerHTML=h+moreBtn(ready);bindMore();
