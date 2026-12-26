@@ -1111,7 +1111,7 @@ function pxSeed(g){return pxHash((g.id||'')+'|'+(g.c??0)+'|'+(g.at||''))}
 const GB_COLORS=[[['#6aa7d8','#4a86b8'],['#2a2a2a','#555']],[['#b48ad6','#9466bb'],['#c58a3e','#e0a95a']],[['#79c06a','#58a048'],['#3b2a20','#5a4030']],[['#f2a65a','#d9853a'],['#7a4522','#8a5428']],[['#f48a9c','#d9667a'],['#3b2a20','#5a4030']]];
 function P_GUEST(){const state=!gbReady?'방명록을 불러오는 중…':sharedOff?'지금은 방명록을 불러올 수 없어요.':gbErr?gbErr:!guest.length?'아직 방명록이 없어요. 첫 글을 남겨 주세요!':'';
 return `<div class="h">방명록 · ${guest.length}개</div><div class="sec">
-<form class="gbform" id="gbform" autocomplete="off"><textarea id="gbText" maxlength="200" placeholder="방명록을 남겨주세요" aria-label="방명록 내용"></textarea><div><input id="gbName" maxlength="8" placeholder="이름" aria-label="이름"><button class="btn" type="submit">확인</button></div></form>
+<form class="gbform" id="gbform" autocomplete="off"><textarea id="gbText" maxlength="500" placeholder="방명록을 남겨주세요" aria-label="방명록 내용"></textarea><div><input id="gbName" maxlength="8" placeholder="이름" aria-label="이름"><button class="btn" type="submit">확인</button></div></form>
 <p class="gbmsg" id="gbMsg"></p>
 ${state?`<p class="gbnone">${state}</p>`:''}
 ${gbSlice().map((g,i)=>`<div class="gb"><div class="gbh"><span>NO.${guest.length-(gbPage*GB_PER+i)} <b>${esc(String(g.n||'나그네'))}</b></span><span>(${fmtAt(g.at)})${mine(g)?` <button type="button" class="x" data-gb="${esc(g.id)}" aria-label="삭제">✕</button>`:''}</span></div><div class="gbb"><span>${esc(String(g.t||'')).replace(/\n/g,'<br>')}</span></div></div>`).join('')}${gbPager()}</div>`}
